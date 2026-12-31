@@ -540,9 +540,21 @@ final class ModuleManager: ObservableObject {
     func refreshStats() {
         for module in modules where module.state.isRunning && !module.isBuiltIn {
             guard let bundleURL = module.bundleURL else { continue }
-            let stats = ProcessLauncher.processStats(forBundleURL: bundleURL)
+            // 只统计受管路径下的进程（含模块自己的辅助脚本），不要把构建目录等其他副本的内存加进来。
+            let stats = ProcessLauncher.processStats(underBundlePath: bundleURL.path)
             module.memoryBytes = stats.bytes
             module.processCount = stats.count
+            // 若同 Bundle ID 的其他副本在后台残留（例如自测产物或旧安装位置），清理掉，
+            // 避免双实例同时截获事件，也避免活动监视器里出现额外的同名进程。
+            let strays = ProcessLauncher.strayProcesses(forBundleURL: bundleURL)
+            if !strays.isEmpty {
+                for pid in strays { kill(pid, SIGTERM) }
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35) {
+                    for pid in ProcessLauncher.strayProcesses(forBundleURL: bundleURL) {
+                        kill(pid, SIGKILL)
+                    }
+                }
+            }
         }
     }
 
@@ -552,7 +564,7 @@ final class ModuleManager: ObservableObject {
         module.pid = pid
         module.state = .running
         if let bundleURL = module.bundleURL {
-            let stats = ProcessLauncher.processStats(forBundleURL: bundleURL)
+            let stats = ProcessLauncher.processStats(underBundlePath: bundleURL.path)
             module.memoryBytes = stats.bytes
             module.processCount = max(stats.count, 1)
         } else {

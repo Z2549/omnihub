@@ -111,6 +111,12 @@ enum ProcessLauncher {
         return Array(result)
     }
 
+    /// 只找出「不属于当前受管 .app 路径」的同 Bundle ID 副本（构建目录、旧安装位置等）。
+    static func strayProcesses(forBundleURL bundleURL: URL) -> [pid_t] {
+        let managed = Set(processes(underBundlePath: bundleURL.path))
+        return processes(forBundleURL: bundleURL).filter { !managed.contains($0) }
+    }
+
     /// 结束某模块的全部进程（包括同 Bundle ID 的其他副本）。
     static func terminateProcesses(forBundleURL bundleURL: URL, gracePeriod: TimeInterval = 1.5) {
         let initial = processes(forBundleURL: bundleURL)

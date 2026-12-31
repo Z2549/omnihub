@@ -7312,3 +7312,268 @@ index 0000000..e6752d7
 +"NSLocationWhenInUseUsageDescription" = "Atoll 使用你的位置来显示准确的锁屏天气。";
 +"NSRemindersUsageDescription" = "Atoll 需要提醒事项访问权限来显示你的提醒事项。";
 +"NSScreenCaptureUsageDescription" = "Atoll 需要屏幕录制权限，以便为 AI 助手功能捕获屏幕截图。";
+
+# Atoll memory optimization: artwork decode/blur memory and idle animation path migration
+diff --git a/DynamicIsland/extensions/NSImage+Extensions.swift b/DynamicIsland/extensions/NSImage+Extensions.swift
+--- a/DynamicIsland/extensions/NSImage+Extensions.swift
++++ b/DynamicIsland/extensions/NSImage+Extensions.swift
+@@ -28,8 +28,27 @@
+ import CoreImage
+ import CoreGraphics
+ import CoreImage.CIFilterBuiltins
++import ImageIO
+ 
+ extension NSImage {
++    /// 解码专辑封面并限制最大像素边，避免超大封面整张解码后常驻内存。
++    convenience init?(downsampledData data: Data, maxPixelSize: CGFloat = 1024) {
++        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
++        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else {
++            return nil
++        }
++        let options: [CFString: Any] = [
++            kCGImageSourceCreateThumbnailFromImageAlways: true,
++            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
++            kCGImageSourceCreateThumbnailWithTransform: true,
++            kCGImageSourceShouldCacheImmediately: true
++        ]
++        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
++            return nil
++        }
++        self.init(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
++    }
++
+ 
+     /// A copy whose declared point size fits inside a `side`x`side` square, aspect preserved.
+     ///
+@@ -426,7 +445,7 @@
+             return 0
+         }
+         
+-        let context = CIContext(options: nil)
++        let context = NSImage.sharedCoreImageContext
+         
+         var bitmap = [UInt8](repeating: 0, count: 4)
+         context.render(outputImage,
+@@ -441,6 +460,9 @@
+         return brightness
+     }
+ 
++    /// 共享的 Core Image 上下文：不缓存中间结果，避免每次切歌都新建 Metal 上下文造成内存尖峰。
++    private static let sharedCoreImageContext = CIContext(options: [.cacheIntermediates: false])
++
+     /// Renders a fixed pre-blurred texture so the art glow is a plain scaled
+     /// image during view transitions instead of a per-frame re-blur.
+     func preBlurred(radius: CGFloat) -> NSImage {
+@@ -448,26 +470,55 @@
+             return self
+         }
+ 
+-        let inputImage = CIImage(cgImage: cgImage)
++        // 光晕本身就是要被放大并模糊的柔光层，不需要按封面原始分辨率做高斯模糊。
++        // 先缩到 320px 再模糊，可以把整张中间图从数 MB/数十 MB 降到几百 KB。
++        let sourceWidth = CGFloat(cgImage.width)
++        let sourceHeight = CGFloat(cgImage.height)
++        let maxSide: CGFloat = 320
++        let scale = min(1, maxSide / max(sourceWidth, sourceHeight))
++        let targetWidth = max(1, Int((sourceWidth * scale).rounded()))
++        let targetHeight = max(1, Int((sourceHeight * scale).rounded()))
++
++        let colorSpace = CGColorSpaceCreateDeviceRGB()
++        guard let downscaleContext = CGContext(
++            data: nil,
++            width: targetWidth,
++            height: targetHeight,
++            bitsPerComponent: 8,
++            bytesPerRow: targetWidth * 4,
++            space: colorSpace,
++            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
++        ) else {
++            return self
++        }
++        downscaleContext.interpolationQuality = .medium
++        downscaleContext.draw(cgImage, in: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
++        guard let scaledCGImage = downscaleContext.makeImage() else {
++            return self
++        }
++
++        let inputImage = CIImage(cgImage: scaledCGImage)
+         let filter = CIFilter.gaussianBlur()
+         // No clampedToExtent: clamping stretches the edge pixels, which after
+         // blur renders as flat art-coloured bars around the image bounds. Let
+         // the edges blend toward transparency instead so the halo has a soft
+         // falloff and the view can fade it out radially.
+         filter.inputImage = inputImage
+-        filter.radius = Float(radius)
++        filter.radius = Float(radius * scale)
+ 
+         guard let outputImage = filter.outputImage else {
+             return self
+         }
+ 
+         let extent = inputImage.extent
+-        let context = CIContext(options: nil)
+-        guard let finalImage = context.createCGImage(outputImage, from: extent) else {
++        guard let finalImage = Self.sharedCoreImageContext.createCGImage(outputImage, from: extent) else {
+             return self
+         }
+ 
+-        return NSImage(cgImage: finalImage, size: size)
++        let outputSize = size == .zero
++            ? NSSize(width: sourceWidth, height: sourceHeight)
++            : size
++        return NSImage(cgImage: finalImage, size: outputSize)
+     }
+ }
+ 
+diff --git a/DynamicIsland/managers/MusicManager.swift b/DynamicIsland/managers/MusicManager.swift
+--- a/DynamicIsland/managers/MusicManager.swift
++++ b/DynamicIsland/managers/MusicManager.swift
+@@ -734,6 +734,7 @@
+     }
+ 
+     private(set) var artworkData: Data? = nil
++    private var artworkDecodeGeneration: Int = 0
+     private var manualTrackArtworkHandoff = ManualTrackArtworkHandoff()
+     private var artworkHandoffTask: Task<Void, Never>?
+     private var pendingHandoffArtwork: NSImage?
+@@ -1492,14 +1493,16 @@
+     }
+ 
+     private func updateArtwork(_ artworkData: Data) {
+-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+-            guard let self = self else { return }
+-
+-            if let artworkImage = NSImage(data: artworkData) {
+-                DispatchQueue.main.async { [weak self] in
+-                    self?.usingAppIconForArtwork = false
+-                    self?.updateAlbumArt(newAlbumArt: artworkImage)
+-                }
++        artworkDecodeGeneration += 1
++        let generation = artworkDecodeGeneration
++        DispatchQueue.global(qos: .utility).async { [weak self] in
++            let decodedImage = NSImage(downsampledData: artworkData, maxPixelSize: 1024)
++                ?? NSImage(data: artworkData)
++            guard let artworkImage = decodedImage else { return }
++            DispatchQueue.main.async { [weak self] in
++                guard let self, self.artworkDecodeGeneration == generation else { return }
++                self.usingAppIconForArtwork = false
++                self.updateAlbumArt(newAlbumArt: artworkImage)
+             }
+         }
+     }
+diff --git a/DynamicIsland/MediaControllers/NowPlayingController.swift b/DynamicIsland/MediaControllers/NowPlayingController.swift
+--- a/DynamicIsland/MediaControllers/NowPlayingController.swift
++++ b/DynamicIsland/MediaControllers/NowPlayingController.swift
+@@ -40,6 +40,10 @@
+     @Published private(set) var playbackState: PlaybackState = .init(
+         bundleIdentifier: "com.apple.Music"
+     )
++    /// 最近一次解码过的封面 base64 与结果：适配器重复推送同一张封面时直接复用，
++    /// 避免每条元数据更新都重新做一次大字符串解码。
++    private var lastArtworkBase64: String?
++    private var lastDecodedArtwork: Data?
+ 
+     var playbackStatePublisher: AnyPublisher<PlaybackState, Never> {
+         $playbackState.eraseToAnyPublisher()
+@@ -441,11 +445,23 @@
+             }
+ 
+             if let artworkDataString = payload.artworkData {
+-                newPlaybackState.artwork = Data(
+-                    base64Encoded: artworkDataString.trimmingCharacters(in: .whitespacesAndNewlines)
+-                )
++                let normalizedArtwork = artworkDataString.trimmingCharacters(in: .whitespacesAndNewlines)
++                if normalizedArtwork == self.lastArtworkBase64 {
++                    newPlaybackState.artwork = self.lastDecodedArtwork
++                } else {
++                    let decoded = Data(base64Encoded: normalizedArtwork)
++                    self.lastArtworkBase64 = normalizedArtwork
++                    self.lastDecodedArtwork = decoded
++                    newPlaybackState.artwork = decoded
++                }
+             } else if !diff {
+                 newPlaybackState.artwork = nil
++                self.lastArtworkBase64 = nil
++                self.lastDecodedArtwork = nil
++            } else {
++                // 增量更新没有带封面代表“封面未变化”，不能把它当成清空，
++                // 否则同曲目的后续元数据更新会把封面丢掉并反复重载。
++                newPlaybackState.artwork = self.playbackState.artwork
+             }
+ 
+             newPlaybackState.playbackRate = payload.playbackRate ?? (diff ? self.playbackState.playbackRate : 1.0)
+diff --git a/DynamicIsland/managers/IdleAnimationManager.swift b/DynamicIsland/managers/IdleAnimationManager.swift
+--- a/DynamicIsland/managers/IdleAnimationManager.swift
++++ b/DynamicIsland/managers/IdleAnimationManager.swift
+@@ -65,9 +65,31 @@
+             Defaults[.selectedIdleAnimation] = animations.first
+             print("✅ [IdleAnimationManager] First launch: Initialized with \(animations.count) animations")
+         } else {
+-            // Subsequent launch - ensure all bundled animations are present
++            // Subsequent launch - ensure all bundled animations are present and
++            // refresh built-in sources so stale absolute paths (for example after
++            // the host app or module directory is renamed) don't break idle animations.
++            let bundledByName = Dictionary(
++                animations.filter { $0.isBuiltIn }.map { ($0.name, $0) },
++                uniquingKeysWith: { first, _ in first }
++            )
++            for index in existing.indices where existing[index].isBuiltIn {
++                guard let bundled = bundledByName[existing[index].name],
++                      case .lottieFile(let bundledURL) = bundled.source else { continue }
++                let needsRefresh: Bool
++                if case .lottieFile(let storedURL) = existing[index].source {
++                    needsRefresh = storedURL.standardizedFileURL.path != bundledURL.standardizedFileURL.path
++                        || !FileManager.default.fileExists(atPath: storedURL.path)
++                } else {
++                    needsRefresh = true
++                }
++                if needsRefresh {
++                    existing[index].source = bundled.source
++                    print("🔄 [IdleAnimationManager] Refreshed bundled animation path: \(bundled.name)")
++                }
++            }
++
+             let existingNames = Set(existing.filter { $0.isBuiltIn }.map { $0.name })
+-            
++
+             // Add any missing bundled animations
+             for bundledAnim in animations where bundledAnim.isBuiltIn {
+                 if !existingNames.contains(bundledAnim.name) {
+@@ -75,24 +97,32 @@
+                     print("➕ [IdleAnimationManager] Added missing bundled animation: \(bundledAnim.name)")
+                 }
+             }
+-            
++
+             Defaults[.customIdleAnimations] = existing
+-            
+-            // If current selection was the old built-in face (no longer valid), select first available
++
++            // Keep the stored selection in sync with the refreshed sources.
++            if let selected = Defaults[.selectedIdleAnimation],
++               let updated = existing.first(where: { $0.id == selected.id }),
++               updated != selected {
++                Defaults[.selectedIdleAnimation] = updated
++            }
++
++            // If current selection points at a missing file or the old built-in face, select first available
+             if let selected = Defaults[.selectedIdleAnimation] {
+                 let isValid: Bool
+                 switch selected.source {
+                 case .lottieFile(let url):
+                     isValid = url.absoluteString != "builtin://face"
++                        && FileManager.default.fileExists(atPath: url.path)
+                 case .lottieURL:
+                     isValid = true
+                 }
+                 if !isValid {
+                     Defaults[.selectedIdleAnimation] = existing.first
+-                    print("🔄 [IdleAnimationManager] Migrated selection from legacy face to: \(existing.first?.name ?? "nil")")
++                    print("🔄 [IdleAnimationManager] Migrated selection from invalid animation to: \(existing.first?.name ?? "nil")")
+                 }
+             }
+-            
++
+             print("✅ [IdleAnimationManager] Subsequent launch: \(existing.count) total animations")
+         }
+     }

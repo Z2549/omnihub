@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var controlWindow: NSWindow?
     private var cancellables = Set<AnyCancellable>()
     private var pendingStartWorkItem: DispatchWorkItem?
+    private var statsTimer: Timer?
 
     override init() {
         self.manager = ModuleManager()
@@ -45,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 }
             }
             self.manager.startEnabledModules()
+            self.startStatsPolling()
 
             if isFirstLaunch {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
@@ -56,7 +58,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func applicationWillTerminate(_ notification: Notification) {
         uiModel.stopPolling()
+        statsTimer?.invalidate()
+        statsTimer = nil
         manager.terminateAllProcesses()
+    }
+
+    /// 后台轻量刷新模块内存并清理同 Bundle ID 的残留副本，不依赖控制中心窗口是否打开。
+    private func startStatsPolling() {
+        guard statsTimer == nil else { return }
+        let timer = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.manager.refreshStats()
+                self.updateStatusItemTooltip()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        statsTimer = timer
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
