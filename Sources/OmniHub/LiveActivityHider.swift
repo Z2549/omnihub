@@ -1,6 +1,6 @@
 // LiveActivityHider.swift
 //
-// OmniFive 原生内嵌模块：自动隐藏 macOS 27.3+「系统与 App 保护覆盖」的
+// OmniHub 原生内嵌模块：自动隐藏 macOS 27.3+「系统与 App 保护覆盖」的
 // 蓝色胶囊 Live Activity 指示器（仅隐藏提示，不改变任何 App 的实际权限）。
 //
 // 移植自开源项目 CleanOverride 的 Stage 1（Auto-Hide Watchers）与 Stage 2
@@ -16,10 +16,10 @@
 // 时钟点击穿透与「正在播放」代理。
 //
 // 本文件改动：
-//   - 从 CleanOverride 后台守护进程改为可由 OmniFive 独立开关的内嵌控制器；
+//   - 从 CleanOverride 后台守护进程改为可由 OmniHub 独立开关的内嵌控制器；
 //   - 关闭时取消通知、定时器、观察者与挂起任务，恢复受管 Live Activity 可见状态，
 //     并卸载私有库句柄，不保留线程或常驻资源；
-//   - 提供纯逻辑解析自测，供 `OmniFive --selftest` 校验。
+//   - 提供纯逻辑解析自测，供 `OmniHub --selftest` 校验。
 
 import AppKit
 import Foundation

@@ -142,13 +142,20 @@ final class ModuleManager: ObservableObject {
     }
 
     static func defaultModulesDirectory() -> URL {
-        if let override = ProcessInfo.processInfo.environment["OMNIFIVE_MODULES_DIR"] {
+        let environment = ProcessInfo.processInfo.environment
+        if let override = environment["OMNIHUB_MODULES_DIR"] ?? environment["OMNIFIVE_MODULES_DIR"] {
             return URL(fileURLWithPath: override, isDirectory: true)
         }
-        let applicationSupport = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/OmniFive/Modules", isDirectory: true)
+        let supportRoot = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support", isDirectory: true)
+        let applicationSupport = supportRoot.appendingPathComponent("OmniHub/Modules", isDirectory: true)
         if FileManager.default.fileExists(atPath: applicationSupport.path) {
             return applicationSupport
+        }
+        // 兼容从旧名 OmniFive 升级但尚未重新安装模块目录的用户。
+        let legacyModules = supportRoot.appendingPathComponent("OmniFive/Modules", isDirectory: true)
+        if FileManager.default.fileExists(atPath: legacyModules.path) {
+            return legacyModules
         }
         // 兼容把模块直接嵌入 App 包内的开发布局
         if let resources = Bundle.main.resourceURL {
@@ -345,7 +352,7 @@ final class ModuleManager: ObservableObject {
             module.pid = 0
             module.memoryBytes = 0
             module.processCount = 0
-            module.lastMessage = "请到 系统设置 → 隐私与安全性 → 完全磁盘访问权限 勾选 OmniFive"
+            module.lastMessage = "请到 系统设置 → 隐私与安全性 → 完全磁盘访问权限 勾选 OmniHub"
         case .failed(let reason):
             module.enabled = false
             persist(module)
@@ -415,7 +422,7 @@ final class ModuleManager: ObservableObject {
             module.pid = 0
             module.memoryBytes = 0
             module.processCount = 0
-            module.lastMessage = "请到 系统设置 → 隐私与安全性 → 辅助功能 勾选 OmniFive"
+            module.lastMessage = "请到 系统设置 → 隐私与安全性 → 辅助功能 勾选 OmniHub"
         case .failed(let reason):
             module.state = .failed(reason)
         case .disabled:

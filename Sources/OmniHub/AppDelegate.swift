@@ -77,13 +77,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if let button = item.button {
             let symbol = NSImage(
                 systemSymbolName: "circle.hexagongrid.fill",
-                accessibilityDescription: "OmniFive"
+                accessibilityDescription: "OmniHub"
             )
             let configuration = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
             let image = symbol?.withSymbolConfiguration(configuration)
             image?.isTemplate = true
             button.image = image
-            button.toolTip = "OmniFive"
+            button.toolTip = "OmniHub"
         }
         let menu = NSMenu()
         menu.delegate = self
@@ -95,7 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private func updateStatusItemTooltip() {
         guard let button = statusItem?.button else { return }
         let hostMB = SystemMetrics.formatBytes(SystemMetrics.hostFootprintBytes())
-        button.toolTip = "OmniFive · 运行中 \(manager.runningCount)/\(manager.modules.count) · 模块 \(SystemMetrics.formatBytes(manager.totalModuleBytes)) · 宿主 \(hostMB)"
+        button.toolTip = "OmniHub · 运行中 \(manager.runningCount)/\(manager.modules.count) · 模块 \(SystemMetrics.formatBytes(manager.totalModuleBytes)) · 宿主 \(hostMB)"
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -103,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         manager.refreshStats()
 
         let header = NSMenuItem(
-            title: "OmniFive · 运行中 \(manager.runningCount)/\(manager.modules.count) · 模块内存 \(SystemMetrics.formatBytes(manager.totalModuleBytes))",
+            title: "OmniHub · 运行中 \(manager.runningCount)/\(manager.modules.count) · 模块内存 \(SystemMetrics.formatBytes(manager.totalModuleBytes))",
             action: nil,
             keyEquivalent: ""
         )
@@ -172,7 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         menu.addItem(.separator())
 
         let quit = NSMenuItem(
-            title: "退出 OmniFive",
+            title: "退出 OmniHub",
             action: #selector(quitFromMenu),
             keyEquivalent: "q"
         )
@@ -209,7 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let view = ControlCenterView(manager: manager, model: uiModel)
             let hosting = NSHostingController(rootView: view)
             let window = NSWindow(contentViewController: hosting)
-            window.title = "OmniFive 控制中心"
+            window.title = "OmniHub 控制中心"
             window.styleMask = [.titled, .closable, .miniaturizable]
             // ARC 下不要开启 isReleasedWhenClosed，否则关闭窗口时会过度释放导致宿主崩溃。
             window.isReleasedWhenClosed = false

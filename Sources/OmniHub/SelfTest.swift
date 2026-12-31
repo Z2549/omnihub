@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// `OmniFive --selftest`：验证全部模块都能被宿主拉起，且关闭后模块包下所有进程彻底消失、内存归零。
+/// `OmniHub --selftest`：验证全部模块都能被宿主拉起，且关闭后模块包下所有进程彻底消失、内存归零。
 @MainActor
 enum SelfTest {
     nonisolated(unsafe) static var isRunning = false
@@ -10,7 +10,7 @@ enum SelfTest {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
 
-        print("=== OmniFive selftest ===")
+        print("=== OmniHub selftest ===")
         let suite = UserDefaults(suiteName: "com.zjy.omnifive.selftest") ?? .standard
         let manager = ModuleManager(defaults: suite, persistsState: false)
         print("host=\(format(SystemMetrics.hostFootprintBytes())) modules=\(manager.modules.count)")

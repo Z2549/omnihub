@@ -1,6 +1,6 @@
 // MouseScrollReverser.swift
 //
-// OmniFive 原生内嵌模块：触控板保持 macOS 自然滚动，外接鼠标滚轮改为 Windows 方向。
+// OmniHub 原生内嵌模块：触控板保持 macOS 自然滚动，外接鼠标滚轮改为 Windows 方向。
 //
 // 移植并精简自：
 //   项目：pangzi499/minimal-scroll-reverser-cli
@@ -14,11 +14,11 @@
 //   https://pilotmoon.com/scrollreverser/
 //
 // 本文件改动：
-//   - 从命令行前台工具改为可由 OmniFive 开关的嵌入式控制器；
+//   - 从命令行前台工具改为可由 OmniHub 开关的嵌入式控制器；
 //   - 独立 CFRunLoop 线程承载事件 tap，关闭时停止线程并彻底释放；
 //   - 缺少辅助功能权限时进入等待态并按低频率轮询，授权后自动启用；
 //   - 手势事件不可用时退化为「非连续滚轮=鼠标、连续滚动=触控板」，避免误伤触控板；
-//   - 提供纯逻辑自测入口，供 `OmniFive --selftest` 校验。
+//   - 提供纯逻辑自测入口，供 `OmniHub --selftest` 校验。
 
 import AppKit
 import ApplicationServices
@@ -216,7 +216,7 @@ final class MouseScrollReverseController {
         let thread = Thread { [weak self] in
             self?.runTapLoop()
         }
-        thread.name = "OmniFive.MouseScrollReverse"
+        thread.name = "OmniHub.MouseScrollReverse"
         thread.qualityOfService = .userInteractive
         tapThread = thread
         thread.start()
@@ -314,9 +314,9 @@ final class MouseScrollReverseController {
         setState(.running)
         readySemaphore?.signal()
 
-        NSLog("OmniFive: 鼠标反滚事件监听已启动（gestureTap=\(gestureReady)）")
+        NSLog("OmniHub: 鼠标反滚事件监听已启动（gestureTap=\(gestureReady)）")
         CFRunLoopRun()
-        NSLog("OmniFive: 鼠标反滚事件监听已停止")
+        NSLog("OmniHub: 鼠标反滚事件监听已停止")
 
         if let gestureSource {
             CFRunLoopRemoveSource(runLoop, gestureSource, .commonModes)

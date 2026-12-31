@@ -2,17 +2,17 @@
 import PackageDescription
 
 let package = Package(
-    name: "OmniFive",
+    name: "OmniHub",
     platforms: [
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "OmniFive", targets: ["OmniFive"])
+        .executable(name: "OmniHub", targets: ["OmniHub"])
     ],
     targets: [
         .executableTarget(
-            name: "OmniFive",
-            path: "Sources/OmniFive",
+            name: "OmniHub",
+            path: "Sources/OmniHub",
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),

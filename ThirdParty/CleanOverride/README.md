@@ -6,9 +6,9 @@
 - 许可：MIT License，Copyright (c) 2026 GuruHat contributors，全文见同目录 `LICENSE`
 - 上游源码副本：`upstream/main.mm`（SHA-256 `73b910d818a2d7a77b7ec0fbcb4dc62ff59901c87bbfae6e6f638b0479825c42`）
 
-## OmniFive 使用了什么
+## OmniHub 使用了什么
 
-OmniFive 的「胶囊隐藏」内嵌模块移植了 CleanOverride 中 **Stage 1：Auto-Hide Watchers**（自动隐藏 macOS 27.3+「系统与 App 保护覆盖」蓝色胶囊 Live Activity 指示器）与 **Stage 2：MenuBarClientCore Restriction**（隐藏隐藏 Live Activity 后残留的保护覆盖菜单栏备用小图标）的逻辑：
+OmniHub 的「胶囊隐藏」内嵌模块移植了 CleanOverride 中 **Stage 1：Auto-Hide Watchers**（自动隐藏 macOS 27.3+「系统与 App 保护覆盖」蓝色胶囊 Live Activity 指示器）与 **Stage 2：MenuBarClientCore Restriction**（隐藏隐藏 Live Activity 后残留的保护覆盖菜单栏备用小图标）的逻辑：
 
 1. 用 `dlopen` 加载 `/usr/lib/libAccessibility.dylib`，调用私有接口
    `_AXAPIUsageLiveActivityHiddenForClient` 与 `_AXAPIUsageSetLiveActivityHiddenForClient`。
@@ -29,12 +29,12 @@ OmniFive 的「胶囊隐藏」内嵌模块移植了 CleanOverride 中 **Stage 1�
 
 ## 改写说明
 
-OmniFive 中的实现位于 `Sources/OmniFive/LiveActivityHider.swift`：
+OmniHub 中的实现位于 `Sources/OmniHub/LiveActivityHider.swift`：
 
-- 将 Objective-C++ 后台守护进程改写为 Swift 原生内嵌控制器，随 OmniFive 开关启停。
+- 将 Objective-C++ 后台守护进程改写为 Swift 原生内嵌控制器，随 OmniHub 开关启停。
 - 开启时扫描并隐藏受管 Live Activity，同时创建菜单栏断言隐藏残留小图标；关闭时释放断言、
   取消通知 token、定时器、通知中心观察者与挂起任务，把受管客户端恢复为可见，
   并 `dlclose` 私有库句柄，不保留线程或常驻资源。
-- 增加纯逻辑解析自测和关闭态残留检查，接入 `OmniFive --selftest`。
+- 增加纯逻辑解析自测和关闭态残留检查，接入 `OmniHub --selftest`。
 
-许可兼容：MIT 与 OmniFive 整体的 GPL-3.0-or-later 兼容。
+许可兼容：MIT 与 OmniHub 整体的 GPL-3.0-or-later 兼容。

@@ -13,13 +13,13 @@ enum ProcessLaunchError: LocalizedError {
 }
 
 /// 模块进程管理工具。
-/// 模块以独立 .app 形式存放在 ~/Library/Application Support/OmniFive/Modules/，
+/// 模块以独立 .app 形式存放在 ~/Library/Application Support/OmniHub/Modules/，
 /// 由 LaunchServices 按需启动（保留各自 Bundle ID、签名与 TCC 权限）；
 /// 关闭时按“模块包路径”找出主进程、Electron 辅助进程与解释器脚本，整组结束。
 enum ProcessLauncher {
     static let logsDirectory: URL = {
         let base = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Logs/OmniFive", isDirectory: true)
+            .appendingPathComponent("Library/Logs/OmniHub", isDirectory: true)
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base
     }()

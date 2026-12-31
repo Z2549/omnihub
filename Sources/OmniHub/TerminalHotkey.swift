@@ -51,7 +51,7 @@ final class TerminalHotkeyController {
         configuration.activates = true
         NSWorkspace.shared.openApplication(at: terminalURL, configuration: configuration) { _, error in
             if let error {
-                NSLog("OmniFive: 打开终端失败: \(error.localizedDescription)")
+                NSLog("OmniHub: 打开终端失败: \(error.localizedDescription)")
             }
         }
     }

@@ -1,5 +1,5 @@
 #!/bin/bash
-# 组装 OmniFive：编译宿主 -> build/OmniFive.app（宿主 + 内嵌模块）+ build/Modules（四个独立模块）。
+# 组装 OmniHub：编译宿主 -> build/OmniHub.app（宿主 + 内嵌模块）+ build/Modules（四个独立模块）。
 #
 # 用法：
 #   ./scripts/assemble.sh \
@@ -8,11 +8,11 @@
 #     --ocomenu /path/to/Ocomenu.app \
 #     --mukong /path/to/MuKong.app
 #
-# 未传入的模块会依次尝试 $MODULES_DIR、~/Library/Application Support/OmniFive/Modules 与 /Applications 下的同名应用。
+# 未传入的模块会依次尝试 $MODULES_DIR、~/Library/Application Support/OmniHub/Modules（兼容旧 OmniFive 目录）与 /Applications 下的同名应用。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP_NAME="OmniFive"
+APP_NAME="OmniHub"
 BUILD_DIR="${BUILD_DIR:-$ROOT/build}"
 APP="$BUILD_DIR/$APP_NAME.app"
 MODULES_STAGE="$BUILD_DIR/Modules"
@@ -40,8 +40,10 @@ resolve_module() {
   local name="$1" override="$2"
   if [[ -n "$override" ]]; then echo "$override"; return; fi
   if [[ -n "$MODULES_DIR" && -d "$MODULES_DIR/$name.app" ]]; then echo "$MODULES_DIR/$name.app"; return; fi
-  local installed="$HOME/Library/Application Support/OmniFive/Modules/$name.app"
+  local installed="$HOME/Library/Application Support/OmniHub/Modules/$name.app"
   if [[ -d "$installed" ]]; then echo "$installed"; return; fi
+  local legacy="$HOME/Library/Application Support/OmniFive/Modules/$name.app"
+  if [[ -d "$legacy" ]]; then echo "$legacy"; return; fi
   if [[ -d "/Applications/$name.app" ]]; then echo "/Applications/$name.app"; return; fi
   echo ""
 }
@@ -88,7 +90,7 @@ for item in "Atoll:$ATOLL_APP" "AltSwitch:$ALTSWITCH_APP" "Ocomenu:$OCOMENU_APP"
 done
 
 echo "==> 签名宿主"
-SIGN_IDENTITY="${OMNIFIVE_SIGN_IDENTITY:-}"
+SIGN_IDENTITY="${OMNIHUB_SIGN_IDENTITY:-}"
 if [[ -z "$SIGN_IDENTITY" ]]; then
   # 优先使用钥匙串中的有效代码签名身份，保持 TCC（辅助功能等）授权跨重编稳定。
   SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/^[[:space:]]*[0-9][0-9]*) [0-9A-F]* "\(.*\)"$/\1/p' | head -1)"

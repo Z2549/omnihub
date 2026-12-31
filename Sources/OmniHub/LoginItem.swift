@@ -30,7 +30,7 @@ enum LoginItem {
             }
             return true
         } catch {
-            NSLog("OmniFive: 设置登录项失败: \(error.localizedDescription)")
+            NSLog("OmniHub: 设置登录项失败: \(error.localizedDescription)")
             return false
         }
     }
