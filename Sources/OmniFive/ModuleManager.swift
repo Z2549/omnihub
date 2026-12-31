@@ -53,8 +53,8 @@ final class ModuleManager: ObservableObject {
                 title: "胶囊隐藏",
                 alias: "Live Pill",
                 bundleName: nil,
-                summary: "自动隐藏 macOS 27.3「系统与 App 保护覆盖」的蓝色胶囊 Live Activity 指示器。",
-                detail: "移植自开源 CleanOverride（MIT）的自动隐藏逻辑：通过 libAccessibility 私有接口隐藏持有保护覆盖权限 App 的 Live Activity，监听事件 tap 新增与 App 启动并低频轮询。仅隐藏指示器，不改变任何权限；关闭后恢复显示并停止监听与定时器，不保留线程或常驻资源。需 macOS 27.3+。",
+                summary: "自动隐藏 macOS 27.3「系统与 App 保护覆盖」的蓝色胶囊 Live Activity 与残留菜单栏小图标。",
+                detail: "移植自开源 CleanOverride（MIT）的自动隐藏逻辑：通过 libAccessibility 隐藏持有保护覆盖权限 App 的 Live Activity，并用 MenuBarClientCore 断言隐藏 AXVisualSupportAgent 残留的菜单栏备用图标。仅隐藏提示，不改变任何权限；关闭后释放断言、恢复显示并停止监听与定时器，不保留线程或常驻资源。需 macOS 27.3+ 与完全磁盘访问权限。",
                 symbolName: "eye.slash.fill",
                 defaultEnabled: true
             ),

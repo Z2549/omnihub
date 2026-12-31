@@ -3,16 +3,17 @@
 // OmniFive 原生内嵌模块：自动隐藏 macOS 27.3+「系统与 App 保护覆盖」的
 // 蓝色胶囊 Live Activity 指示器（仅隐藏提示，不改变任何 App 的实际权限）。
 //
-// 移植自开源项目 CleanOverride 的 Stage 1（Auto-Hide Watchers）：
+// 移植自开源项目 CleanOverride 的 Stage 1（Auto-Hide Watchers）与 Stage 2
+// （MenuBarClientCore Restriction）：
 //   项目：getguruhat/CleanOverride
 //   地址：https://github.com/getguruhat/CleanOverride
 //   提交：452772b663a7034c252109b876d757ae23f835e0（v0.2.0）
 //   许可：MIT License（Copyright (c) 2026 GuruHat contributors）
 //   许可证全文：ThirdParty/CleanOverride/LICENSE
 //
-// 上游实现：src/main.mm（Objective-C++）。本文件只移植「自动隐藏蓝色胶囊
-// Live Activity」相关逻辑，不包含菜单栏备用图标隐藏、时钟点击穿透与
-// 「正在播放」代理。
+// 上游实现：src/main.mm（Objective-C++）。本文件移植「自动隐藏蓝色胶囊
+// Live Activity」与「隐藏剩余的保护覆盖菜单栏备用图标」相关逻辑，不包含
+// 时钟点击穿透与「正在播放」代理。
 //
 // 本文件改动：
 //   - 从 CleanOverride 后台守护进程改为可由 OmniFive 独立开关的内嵌控制器；
@@ -23,6 +24,7 @@
 import AppKit
 import Foundation
 import Darwin
+import ObjectiveC
 
 // libnotify 的 Darwin 通知接口未在 Swift 的 Darwin 模块中导出，直接按 C ABI 声明。
 @_silgen_name("notify_register_dispatch")
@@ -49,6 +51,32 @@ final class LiveActivityHiderController {
 
     private typealias GetHiddenFn = @convention(c) (CFString) -> Bool
     private typealias SetHiddenFn = @convention(c) (CFString, Bool) -> Bool
+    private typealias MBInitFn = @convention(c) (AnyObject, Selector, NSArray, NSArray) -> Unmanaged<AnyObject>?
+    private typealias MBActivateFn = @convention(c) (AnyObject, Selector, AnyObject, @escaping @convention(block) (NSError?) -> Void) -> Void
+    private typealias MBInvalidateFn = @convention(c) (AnyObject, Selector) -> Void
+    private typealias MBObjectInitFn = @convention(c) (AnyObject, Selector) -> Unmanaged<AnyObject>?
+    private typealias MBAllocFn = @convention(c) (AnyClass, Selector) -> Unmanaged<AnyObject>?
+
+    /// 包装一次 MenuBarClientCore 断言，保证同一断言只 invalidate 一次；
+    /// 即使关闭时私有框架已卸载，迟到的激活回调也不会重复调用已失效的函数指针。
+    private final class MenuBarAssertionBox {
+        let object: AnyObject
+        let invalidateFn: MBInvalidateFn
+        let invalidateSelector: Selector
+        private(set) var invalidated = false
+
+        init(object: AnyObject, invalidateFn: @escaping MBInvalidateFn, invalidateSelector: Selector) {
+            self.object = object
+            self.invalidateFn = invalidateFn
+            self.invalidateSelector = invalidateSelector
+        }
+
+        func invalidate() {
+            guard !invalidated else { return }
+            invalidated = true
+            invalidateFn(object, invalidateSelector)
+        }
+    }
 
     private static let universalAccessDomain = "com.apple.universalaccess" as CFString
     private static let displayInUseStateKey = "DisplayInUseState" as CFString
@@ -56,6 +84,24 @@ final class LiveActivityHiderController {
     private static let accessibilityLibraryPath = "/usr/lib/libAccessibility.dylib"
     private static let getHiddenSymbol = "_AXAPIUsageLiveActivityHiddenForClient"
     private static let setHiddenSymbol = "_AXAPIUsageSetLiveActivityHiddenForClient"
+    private static let menuBarFrameworkPath = "/System/Library/PrivateFrameworks/MenuBarClientCore.framework/MenuBarClientCore"
+    private static let menuBarConfigClassName = "MBAssessmentModeConfiguration"
+    private static let menuBarAssertionClassName = "MBAssessmentModeAssertion"
+    private static let menuBarInitSelector = NSSelectorFromString("initWithAllowedSystemItems:allowedBundleIdentifiers:")
+    private static let menuBarActivateSelector = NSSelectorFromString("activateWithConfiguration:completionHandler:")
+    private static let menuBarInvalidateSelector = NSSelectorFromString("invalidate")
+    private static let nsObjectInitSelector = NSSelectorFromString("init")
+    private static let allocSelector = NSSelectorFromString("alloc")
+
+    /// 通过 alloc 分配 +1 持有的实例，避免 class_createInstance 返回值被 Swift ARC 误释放。
+    private static func allocateInstance(of cls: AnyClass) -> Unmanaged<AnyObject>? {
+        guard let meta = object_getClass(cls),
+              let imp = class_getMethodImplementation(meta, allocSelector) else { return nil }
+        let fn = unsafeBitCast(imp, to: MBAllocFn.self)
+        return fn(cls, allocSelector)
+    }
+    /// 系统与 App 保护覆盖残留的菜单栏小图标由该 Agent 持有，不能放入允许列表。
+    private static let excludedMenuBarBundleID = "com.apple.accessibility.AXVisualSupportAgent"
 
     private(set) var state: State = .disabled
     private(set) var isRunning = false
@@ -86,6 +132,21 @@ final class LiveActivityHiderController {
     private var eventTapNotifyToken: Int32 = 0
     private var workspaceObservers: [NSObjectProtocol] = []
     private var pendingSweepItems: [UUID: DispatchWorkItem] = [:]
+
+    // Stage 2：交给 MenuBarClientCore 的评估模式断言隐藏 AXVisualSupportAgent 的菜单栏备用图标。
+    private var menuBarFrameworkHandle: UnsafeMutableRawPointer?
+    private var menuBarConfigClass: AnyClass?
+    private var menuBarAssertionClass: AnyClass?
+    private var menuBarInitFn: MBInitFn?
+    private var menuBarActivateFn: MBActivateFn?
+    private var menuBarInvalidateFn: MBInvalidateFn?
+    private var activeMenuBarAssertion: MenuBarAssertionBox?
+    private var pendingMenuBarAssertion: MenuBarAssertionBox?
+    private var activeMenuBarConfig: AnyObject?
+    private var currentAllowedBundles: [String] = []
+    private var restrictionGeneration: UInt64 = 0
+    private var needsMenuBarRestrictionRefresh = false
+    private var menuBarLastError: String?
 
     private init() {}
 
@@ -118,6 +179,7 @@ final class LiveActivityHiderController {
         stopPermissionTimer()
         isRunning = false
         tearDownWatchers()
+        tearDownMenuBarRestriction()
 
         if let getHidden, let setHidden {
             restoreAllVisible(getHidden: getHidden, setHidden: setHidden)
@@ -188,6 +250,8 @@ final class LiveActivityHiderController {
         setHidden = unsafeBitCast(setSymbol, to: SetHiddenFn.self)
         isRunning = true
         state = .running
+        menuBarLastError = nil
+        _ = loadMenuBarFramework()
         lastDetectedCount = 0
         lastHiddenNewCount = 0
         lastRestoredCount = 0
@@ -221,7 +285,7 @@ final class LiveActivityHiderController {
     }
 
     var diagnosticDescription: String {
-        "fda=\(Self.hasFullDiskAccess()) api=\(apiHandle != nil) running=\(isRunning) timer=\(liveSweepTimer != nil) permTimer=\(permissionTimer != nil) notify=\(eventTapNotifyToken != 0) observers=\(workspaceObservers.count) pending=\(pendingSweepItems.count) detected=\(lastDetectedCount) hiddenNew=\(lastHiddenNewCount) remainingVisible=\(lastRemainingVisibleCount) restored=\(lastRestoredCount) remainingHidden=\(lastRemainingHiddenCount)"
+        "fda=\(Self.hasFullDiskAccess()) api=\(apiHandle != nil) running=\(isRunning) timer=\(liveSweepTimer != nil) permTimer=\(permissionTimer != nil) notify=\(eventTapNotifyToken != 0) observers=\(workspaceObservers.count) pending=\(pendingSweepItems.count) detected=\(lastDetectedCount) hiddenNew=\(lastHiddenNewCount) remainingVisible=\(lastRemainingVisibleCount) restored=\(lastRestoredCount) remainingHidden=\(lastRemainingHiddenCount) mb=\(menuBarFrameworkHandle != nil) assertion=\(activeMenuBarAssertion != nil) allowed=\(currentAllowedBundles.count) mbError=\(menuBarLastError ?? "none")"
     }
 
     /// 关闭后不得遗留私有库句柄、通知 token、定时器、权限轮询、通知中心观察者或挂起任务。
@@ -236,7 +300,19 @@ final class LiveActivityHiderController {
         permissionTimer == nil &&
         eventTapNotifyToken == 0 &&
         workspaceObservers.isEmpty &&
-        pendingSweepItems.isEmpty
+        pendingSweepItems.isEmpty &&
+        menuBarFrameworkHandle == nil &&
+        menuBarConfigClass == nil &&
+        menuBarAssertionClass == nil &&
+        menuBarInitFn == nil &&
+        menuBarActivateFn == nil &&
+        menuBarInvalidateFn == nil &&
+        activeMenuBarAssertion == nil &&
+        pendingMenuBarAssertion == nil &&
+        activeMenuBarConfig == nil &&
+        currentAllowedBundles.isEmpty &&
+        restrictionGeneration == 0 &&
+        !needsMenuBarRestrictionRefresh
     }
 
     // MARK: - 监听与扫描
@@ -264,9 +340,16 @@ final class LiveActivityHiderController {
         liveSweepTimer = timer
 
         let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didWakeNotification] {
+        let names: [NSNotification.Name] = [
+            NSWorkspace.didLaunchApplicationNotification,
+            NSWorkspace.didTerminateApplicationNotification,
+            NSWorkspace.didWakeNotification
+        ]
+        for name in names {
             let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.scheduleDebouncedSweep(reason: "workspace")
+                guard let self, self.isRunning else { return }
+                self.applyMenuBarRestriction(force: name == NSWorkspace.didWakeNotification)
+                self.scheduleDebouncedSweep(reason: "workspace")
             }
             workspaceObservers.append(observer)
         }
@@ -337,6 +420,7 @@ final class LiveActivityHiderController {
         }
         lastHiddenNewCount = newCount
         lastRemainingVisibleCount = remainingVisible
+        applyMenuBarRestriction(force: false)
     }
 
     /// 关闭模块时把所有受管客户端（含此前已隐藏的客户端与宿主自身）恢复为可见。
@@ -360,6 +444,160 @@ final class LiveActivityHiderController {
         }
         lastRestoredCount = restored
         lastRemainingHiddenCount = remainingHidden
+    }
+
+    // MARK: - Stage 2：隐藏保护覆盖残留的菜单栏备用图标
+
+    private func loadMenuBarFramework() -> Bool {
+        if menuBarFrameworkHandle != nil { return true }
+        guard let handle = dlopen(Self.menuBarFrameworkPath, RTLD_NOW | RTLD_LOCAL) else {
+            menuBarLastError = "MenuBarClientCore 不可用"
+            return false
+        }
+        guard let configClass = NSClassFromString(Self.menuBarConfigClassName),
+              let assertionClass = NSClassFromString(Self.menuBarAssertionClassName),
+              let initImp = class_getMethodImplementation(configClass, Self.menuBarInitSelector),
+              let activateImp = class_getMethodImplementation(assertionClass, Self.menuBarActivateSelector),
+              let invalidateImp = class_getMethodImplementation(assertionClass, Self.menuBarInvalidateSelector) else {
+            dlclose(handle)
+            menuBarLastError = "MenuBarClientCore 类/方法不可用"
+            return false
+        }
+        menuBarFrameworkHandle = handle
+        menuBarConfigClass = configClass
+        menuBarAssertionClass = assertionClass
+        menuBarInitFn = unsafeBitCast(initImp, to: MBInitFn.self)
+        menuBarActivateFn = unsafeBitCast(activateImp, to: MBActivateFn.self)
+        menuBarInvalidateFn = unsafeBitCast(invalidateImp, to: MBInvalidateFn.self)
+        return true
+    }
+
+    static func allowedMenuBarBundleIDs() -> [String] {
+        var ids = Set<String>()
+        for app in NSWorkspace.shared.runningApplications {
+            guard let bundleID = app.bundleIdentifier, !bundleID.isEmpty else { continue }
+            if bundleID != excludedMenuBarBundleID {
+                ids.insert(bundleID)
+            }
+        }
+        if let selfID = Bundle.main.bundleIdentifier, !selfID.isEmpty, selfID != excludedMenuBarBundleID {
+            ids.insert(selfID)
+        }
+        return ids.sorted()
+    }
+
+    /// 让 MenuBarClientCore 进入评估模式，只保留运行中 App 的系统菜单栏项，
+    /// 唯独把 AXVisualSupportAgent（保护覆盖残留小图标）排除在允许列表之外。
+    private func applyMenuBarRestriction(force: Bool) {
+        guard isRunning, menuBarInitFn != nil, menuBarActivateFn != nil, menuBarInvalidateFn != nil else {
+            return
+        }
+        let bundles = Self.allowedMenuBarBundleIDs()
+
+        // 同一时刻只允许一个正在激活的断言，避免旧断言被重复 invalidate 或产生 XPC 竞态。
+        if pendingMenuBarAssertion != nil {
+            if force || bundles != currentAllowedBundles {
+                needsMenuBarRestrictionRefresh = true
+            }
+            return
+        }
+        if !force, activeMenuBarAssertion != nil, bundles == currentAllowedBundles {
+            return
+        }
+
+        guard let configClass = menuBarConfigClass,
+              let assertionClass = menuBarAssertionClass,
+              let initFn = menuBarInitFn,
+              let activateFn = menuBarActivateFn,
+              let invalidateFn = menuBarInvalidateFn else { return }
+
+        restrictionGeneration &+= 1
+        let generation = restrictionGeneration
+
+        guard let configRaw = Self.allocateInstance(of: configClass) else {
+            menuBarLastError = "无法创建 MenuBarClientCore 配置"
+            return
+        }
+        guard let config = initFn(
+            configRaw.takeUnretainedValue(),
+            Self.menuBarInitSelector,
+            Array(0...63) as NSArray,
+            bundles as NSArray
+        )?.takeRetainedValue() else {
+            menuBarLastError = "MenuBarClientCore 配置初始化失败"
+            return
+        }
+        guard let assertionRaw = Self.allocateInstance(of: assertionClass),
+              let objectInitImp = class_getMethodImplementation(assertionClass, Self.nsObjectInitSelector) else {
+            menuBarLastError = "无法创建 MenuBarClientCore 断言"
+            return
+        }
+        let objectInitFn = unsafeBitCast(objectInitImp, to: MBObjectInitFn.self)
+        guard let assertionObject = objectInitFn(assertionRaw.takeUnretainedValue(), Self.nsObjectInitSelector)?.takeRetainedValue() else {
+            menuBarLastError = "无法初始化 MenuBarClientCore 断言"
+            return
+        }
+        let box = MenuBarAssertionBox(
+            object: assertionObject,
+            invalidateFn: invalidateFn,
+            invalidateSelector: Self.menuBarInvalidateSelector
+        )
+
+        activeMenuBarConfig = config
+        pendingMenuBarAssertion = box
+        menuBarLastError = nil
+
+        activateFn(box.object, Self.menuBarActivateSelector, config) { [weak self] error in
+            DispatchQueue.main.async {
+                guard !box.invalidated else { return }
+                guard let self else { box.invalidate(); return }
+                guard self.isRunning, self.restrictionGeneration == generation,
+                      self.pendingMenuBarAssertion === box else {
+                    box.invalidate()
+                    return
+                }
+                self.pendingMenuBarAssertion = nil
+                if let error {
+                    self.menuBarLastError = "MenuBarClientCore 激活失败: \(error.localizedDescription)"
+                    box.invalidate()
+                    return
+                }
+                let previousAssertion = self.activeMenuBarAssertion
+                self.activeMenuBarAssertion = box
+                self.activeMenuBarConfig = config
+                self.currentAllowedBundles = bundles
+                if let previousAssertion, previousAssertion !== box {
+                    previousAssertion.invalidate()
+                }
+                let needsRefresh = self.needsMenuBarRestrictionRefresh
+                self.needsMenuBarRestrictionRefresh = false
+                if needsRefresh && self.isRunning {
+                    self.applyMenuBarRestriction(force: true)
+                }
+            }
+        }
+    }
+
+    private func tearDownMenuBarRestriction() {
+        restrictionGeneration &+= 1
+        activeMenuBarAssertion?.invalidate()
+        pendingMenuBarAssertion?.invalidate()
+        activeMenuBarAssertion = nil
+        pendingMenuBarAssertion = nil
+        activeMenuBarConfig = nil
+        currentAllowedBundles = []
+        restrictionGeneration = 0
+        needsMenuBarRestrictionRefresh = false
+        if let handle = menuBarFrameworkHandle {
+            dlclose(handle)
+        }
+        menuBarFrameworkHandle = nil
+        menuBarConfigClass = nil
+        menuBarAssertionClass = nil
+        menuBarInitFn = nil
+        menuBarActivateFn = nil
+        menuBarInvalidateFn = nil
+        menuBarLastError = nil
     }
 
     // MARK: - 客户端识别
