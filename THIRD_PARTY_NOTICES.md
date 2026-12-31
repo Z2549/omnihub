@@ -46,3 +46,12 @@ OmniFive 自身以 GPL-3.0-or-later 发布。以下为随仓库分发或作为�
 - 改动说明：`ThirdParty/MouseScrollReverse/README.md`
 - OmniFive 中的实现：`Sources/OmniFive/MouseScrollReverser.swift`（原生内嵌，改写为可开关控制器并增加权限等待、降级判定与自测）。
 - Apache-2.0 与 GPL-3.0 兼容，OmniFive 整体仍以 GPL-3.0-or-later 发布。
+
+## CleanOverride（胶囊隐藏）— MIT
+
+- 移植来源：<https://github.com/getguruhat/CleanOverride>，v0.2.0，提交 `452772b663a7034c252109b876d757ae23f835e0`
+- 许可：MIT License，Copyright (c) 2026 GuruHat contributors，全文见 `ThirdParty/CleanOverride/LICENSE`
+- 上游源码副本：`ThirdParty/CleanOverride/upstream/main.mm`
+- 改动说明：`ThirdParty/CleanOverride/README.md`
+- OmniFive 中的实现：`Sources/OmniFive/LiveActivityHider.swift`（仅移植 Stage 1 自动隐藏 Live Activity 逻辑，改写为可开关的 Swift 内嵌控制器；不包含菜单栏备用图标隐藏、时钟点击穿透与「正在播放」代理）。
+- MIT 与 GPL-3.0 兼容，OmniFive 整体仍以 GPL-3.0-or-later 发布。

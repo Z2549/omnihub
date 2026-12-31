@@ -23,6 +23,12 @@ enum SelfTest {
             failures.append("鼠标反滚逻辑自测失败：\(logic.detail)")
         }
 
+        let liveLogic = LiveActivityHiderController.runLogicSelfTest()
+        print("-- live activity logic selftest: \(liveLogic.passed ? "OK" : "FAIL") · \(liveLogic.detail)")
+        if !liveLogic.passed {
+            failures.append("胶囊隐藏逻辑自测失败：\(liveLogic.detail)")
+        }
+
         for module in manager.modules where module.enabled {
             manager.setEnabled(false, for: module)
         }
@@ -57,6 +63,17 @@ enum SelfTest {
                 continue
             }
 
+            if case .needsFullDiskAccess = module.state {
+                let controller = LiveActivityHiderController.shared
+                if module.id == "liveactivity", controller.isWaitingForFullDiskAccess, !controller.isRunning {
+                    print("   OK waiting for Full Disk Access permission, watchers=off, extra process=0, extra memory=0, elapsed=\(String(format: "%.1fs", Date().timeIntervalSince(before)))")
+                    continue
+                }
+                failures.append("\(module.id) 意外等待完全磁盘访问权限")
+                print("   FAIL state=\(module.stateText)")
+                continue
+            }
+
             if !module.state.isRunning {
                 failures.append("\(module.id) 启动失败: \(module.stateText)")
                 print("   FAIL state=\(module.stateText)")
@@ -77,6 +94,15 @@ enum SelfTest {
                         failures.append("mousereverse 未创建事件监听")
                     }
                     print("   OK builtin scroll tap active (\(controller.diagnosticDescription)), extra process=0, extra memory=0, elapsed=\(elapsed)")
+                case "liveactivity":
+                    let controller = LiveActivityHiderController.shared
+                    if !controller.isRunning {
+                        failures.append("liveactivity 未进入运行态")
+                    }
+                    if controller.lastRemainingVisibleCount != 0 {
+                        failures.append("liveactivity 仍有 \(controller.lastRemainingVisibleCount) 个客户端未隐藏")
+                    }
+                    print("   OK builtin live activity hider active (\(controller.diagnosticDescription)), extra process=0, extra memory=0, elapsed=\(elapsed)")
                 default:
                     failures.append("未知内嵌模块 \(module.id)")
                 }
@@ -113,6 +139,15 @@ enum SelfTest {
                         failures.append("mousereverse 关闭后仍有事件监听/线程/定时器")
                     }
                     print("   OK scroll tap removed state=\(module.stateText) memory=\(module.memoryText) diag=\(controller.diagnosticDescription)")
+                case "liveactivity":
+                    let controller = LiveActivityHiderController.shared
+                    if !controller.isFullyStopped {
+                        failures.append("liveactivity 关闭后仍残留句柄/通知/定时器/观察者/任务")
+                    }
+                    if controller.lastRemainingHiddenCount != 0 {
+                        failures.append("liveactivity 关闭后仍有 \(controller.lastRemainingHiddenCount) 个客户端被隐藏")
+                    }
+                    print("   OK live activity restored and watchers removed state=\(module.stateText) memory=\(module.memoryText) diag=\(controller.diagnosticDescription)")
                 default:
                     failures.append("未知内嵌模块 \(module.id)")
                 }

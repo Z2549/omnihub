@@ -8,6 +8,8 @@ enum ModuleRunState: Equatable {
     case running
     /// 内嵌模块正在等待系统授权（例如鼠标反滚等待辅助功能权限）。
     case needsPermission
+    /// 胶囊隐藏需要宿主拥有「完全磁盘访问权限」才能写入保护覆盖偏好。
+    case needsFullDiskAccess
     case failed(String)
 
     var label: String {
@@ -17,6 +19,7 @@ enum ModuleRunState: Equatable {
         case .stopping: return "正在关闭…"
         case .running: return "运行中"
         case .needsPermission: return "需辅助功能授权"
+        case .needsFullDiskAccess: return "需完全磁盘访问权限"
         case .failed(let reason): return reason
         }
     }
@@ -108,6 +111,7 @@ final class Module: ObservableObject, Identifiable {
         case .stopping: return "正在关闭…"
         case .running: return "运行中"
         case .needsPermission: return "需辅助功能授权"
+        case .needsFullDiskAccess: return "需完全磁盘访问权限"
         case .failed(let reason): return reason
         }
     }

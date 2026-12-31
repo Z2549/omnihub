@@ -49,6 +49,16 @@ final class ModuleManager: ObservableObject {
                 defaultEnabled: true
             ),
             ModuleSeed(
+                id: "liveactivity",
+                title: "胶囊隐藏",
+                alias: "Live Pill",
+                bundleName: nil,
+                summary: "自动隐藏 macOS 27.3「系统与 App 保护覆盖」的蓝色胶囊 Live Activity 指示器。",
+                detail: "移植自开源 CleanOverride（MIT）的自动隐藏逻辑：通过 libAccessibility 私有接口隐藏持有保护覆盖权限 App 的 Live Activity，监听事件 tap 新增与 App 启动并低频轮询。仅隐藏指示器，不改变任何权限；关闭后恢复显示并停止监听与定时器，不保留线程或常驻资源。需 macOS 27.3+。",
+                symbolName: "eye.slash.fill",
+                defaultEnabled: true
+            ),
+            ModuleSeed(
                 id: "ocomenu",
                 title: "右键菜单",
                 alias: "Ocomenu",
@@ -311,9 +321,44 @@ final class ModuleManager: ObservableObject {
             }
             let state = controller.enable(prompt: shouldPrompt)
             applyMouseReverseState(state, to: module)
+        case "liveactivity":
+            let controller = LiveActivityHiderController.shared
+            controller.onStateChange = { [weak self] in
+                self?.syncLiveActivityModule()
+            }
+            let state = controller.enable()
+            applyLiveActivityState(state, to: module)
         default:
             module.state = .failed("未知的内嵌模块")
         }
+    }
+
+    private func applyLiveActivityState(
+        _ state: LiveActivityHiderController.State,
+        to module: Module
+    ) {
+        switch state {
+        case .running:
+            markBuiltInRunning(module)
+        case .needsFullDiskAccess:
+            module.state = .needsFullDiskAccess
+            module.pid = 0
+            module.memoryBytes = 0
+            module.processCount = 0
+            module.lastMessage = "请到 系统设置 → 隐私与安全性 → 完全磁盘访问权限 勾选 OmniFive"
+        case .failed(let reason):
+            module.enabled = false
+            persist(module)
+            module.state = .failed(reason)
+        case .disabled:
+            module.state = .stopped
+        }
+    }
+
+    private func syncLiveActivityModule() {
+        guard let module = modules.first(where: { $0.id == "liveactivity" }), module.enabled else { return }
+        applyLiveActivityState(LiveActivityHiderController.shared.state, to: module)
+        objectWillChange.send()
     }
 
     private func stopBuiltIn(_ module: Module) {
@@ -324,6 +369,13 @@ final class ModuleManager: ObservableObject {
             module.lastMessage = "已注销全局热键"
         case "mousereverse":
             module.lastMessage = "已移除鼠标滚动监听"
+        case "liveactivity":
+            let controller = LiveActivityHiderController.shared
+            if controller.lastRestoredCount > 0 {
+                module.lastMessage = "已恢复 \(controller.lastRestoredCount) 个 Live Activity 显示并停止监听"
+            } else {
+                module.lastMessage = "已停止监听并释放资源"
+            }
         default:
             break
         }
@@ -335,6 +387,9 @@ final class ModuleManager: ObservableObject {
             TerminalHotkeyController.shared.disable()
         case "mousereverse":
             MouseScrollReverseController.shared.disable()
+        case "liveactivity":
+            LiveActivityHiderController.shared.onStateChange = nil
+            LiveActivityHiderController.shared.disable()
         default:
             break
         }
@@ -376,9 +431,14 @@ final class ModuleManager: ObservableObject {
 
     /// 控制中心「去授权…」按钮入口。
     func requestPermission(for module: Module) {
-        guard module.id == "mousereverse", module.enabled else { return }
-        MouseScrollReverseController.shared.requestPermission()
-        syncMouseReverseModule()
+        guard module.enabled else { return }
+        if module.id == "mousereverse" {
+            MouseScrollReverseController.shared.requestPermission()
+            syncMouseReverseModule()
+        } else if module.id == "liveactivity" {
+            LiveActivityHiderController.shared.requestPermission()
+            syncLiveActivityModule()
+        }
     }
 
     /// 延后按模块包路径清理残留进程；仅当模块仍处于关闭状态且 epoch 未变化时执行。
@@ -438,6 +498,8 @@ final class ModuleManager: ObservableObject {
         TerminalHotkeyController.shared.disable()
         MouseScrollReverseController.shared.onStateChange = nil
         MouseScrollReverseController.shared.disable()
+        LiveActivityHiderController.shared.onStateChange = nil
+        LiveActivityHiderController.shared.disable()
         var bundleURLs: [URL] = []
         for module in modules {
             module.stopEpoch += 1

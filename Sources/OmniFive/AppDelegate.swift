@@ -124,6 +124,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 suffix = module.enabled ? " · 待启动" : " · 已关闭"
             case .needsPermission:
                 suffix = " · 需辅助功能授权"
+            case .needsFullDiskAccess:
+                suffix = " · 需完全磁盘访问权限"
             case .failed(let reason):
                 suffix = " · \(reason)"
             }
