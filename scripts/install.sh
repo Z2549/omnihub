@@ -1,6 +1,6 @@
 #!/bin/bash
 # 安装 OmniFive：宿主 -> /Applications/OmniFive.app，模块 -> ~/Library/Application Support/OmniFive/Modules。
-# 旧版五个独立 .app 不会被删除（仅退出并移除其登录项），确认无误后可自行删除。
+# 会退出旧版五个独立应用、移除其登录项，并删除 /Applications 与 ~/Applications 下的旧 .app 本体。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,9 +26,14 @@ for name in Atoll AltSwitch Ocomenu TerminalHotKey MuKong; do
   killall -KILL "$name" 2>/dev/null || true
 done
 
-echo "==> 移除旧版应用的登录项"
+echo "==> 移除旧版应用的登录项并删除旧 .app 本体"
 for name in Atoll AltSwitch Ocomenu TerminalHotKey MuKong; do
   osascript -e "tell application \"System Events\" to delete (every login item whose name is \"$name\")" >/dev/null 2>&1 || true
+  for dir in "/Applications" "$HOME/Applications"; do
+    if [[ -d "$dir/$name.app" && "$dir/$name.app" != "$DEST_APP" ]]; then
+      rm -rf "$dir/$name.app"
+    fi
+  done
 done
 
 echo "==> 安装宿主到 $DEST_APP"

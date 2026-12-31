@@ -1,5 +1,5 @@
 #!/bin/bash
-# 组装 OmniFive：编译宿主 -> build/OmniFive.app（仅宿主）+ build/Modules（四个独立模块）。
+# 组装 OmniFive：编译宿主 -> build/OmniFive.app（宿主 + 内嵌模块）+ build/Modules（四个独立模块）。
 #
 # 用法：
 #   ./scripts/assemble.sh \
@@ -88,7 +88,17 @@ for item in "Atoll:$ATOLL_APP" "AltSwitch:$ALTSWITCH_APP" "Ocomenu:$OCOMENU_APP"
 done
 
 echo "==> 签名宿主"
-codesign --force --sign - --timestamp=none "$APP"
+SIGN_IDENTITY="${OMNIFIVE_SIGN_IDENTITY:-}"
+if [[ -z "$SIGN_IDENTITY" ]]; then
+  # 优先使用钥匙串中的有效代码签名身份，保持 TCC（辅助功能等）授权跨重编稳定。
+  SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/^[[:space:]]*[0-9][0-9]*) [0-9A-F]* "\(.*\)"$/\1/p' | head -1)"
+fi
+if [[ -n "$SIGN_IDENTITY" ]]; then
+  echo "    identity: $SIGN_IDENTITY"
+  codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$APP"
+else
+  codesign --force --sign - --timestamp=none "$APP"
+fi
 codesign --verify --strict "$APP"
 echo "    signature: $(codesign -dv "$APP" 2>&1 | grep -E '^Signature' | head -1)"
 

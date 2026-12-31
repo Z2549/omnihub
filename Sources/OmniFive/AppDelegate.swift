@@ -122,6 +122,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 suffix = " · 正在关闭…"
             case .stopped:
                 suffix = module.enabled ? " · 待启动" : " · 已关闭"
+            case .needsPermission:
+                suffix = " · 需辅助功能授权"
             case .failed(let reason):
                 suffix = " · \(reason)"
             }

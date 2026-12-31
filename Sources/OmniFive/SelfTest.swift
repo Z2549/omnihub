@@ -1,9 +1,11 @@
 import AppKit
 import Foundation
 
-/// `OmniFive --selftest`：验证五个模块都能被宿主拉起，且关闭后模块包下所有进程彻底消失、内存归零。
+/// `OmniFive --selftest`：验证全部模块都能被宿主拉起，且关闭后模块包下所有进程彻底消失、内存归零。
 @MainActor
 enum SelfTest {
+    nonisolated(unsafe) static var isRunning = false
+
     static func run() -> Int32 {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
@@ -14,6 +16,12 @@ enum SelfTest {
         print("host=\(format(SystemMetrics.hostFootprintBytes())) modules=\(manager.modules.count)")
 
         var failures: [String] = []
+
+        let logic = MouseScrollReverseController.runLogicSelfTest()
+        print("-- scroll logic selftest: \(logic.passed ? "OK" : "FAIL") · \(logic.detail)")
+        if !logic.passed {
+            failures.append("鼠标反滚逻辑自测失败：\(logic.detail)")
+        }
 
         for module in manager.modules where module.enabled {
             manager.setEnabled(false, for: module)
@@ -32,11 +40,22 @@ enum SelfTest {
             let startDeadline = Date().addingTimeInterval(15)
             while Date() < startDeadline && !module.state.isRunning {
                 if case .failed = module.state { break }
+                if case .needsPermission = module.state { break }
                 pump(0.1)
             }
             // 给辅助进程（媒体适配器 / Electron Helper）留出启动时间
             pump(1.6)
             manager.refreshStats()
+
+            if case .needsPermission = module.state {
+                if module.id == "mousereverse", MouseScrollReverseController.shared.currentState == .needsPermission {
+                    print("   OK waiting for Accessibility permission, event tap=off, extra process=0, extra memory=0, elapsed=\(String(format: "%.1fs", Date().timeIntervalSince(before)))")
+                    continue
+                }
+                failures.append("\(module.id) 意外等待权限")
+                print("   FAIL state=\(module.stateText)")
+                continue
+            }
 
             if !module.state.isRunning {
                 failures.append("\(module.id) 启动失败: \(module.stateText)")
@@ -46,10 +65,21 @@ enum SelfTest {
 
             let elapsed = String(format: "%.1fs", Date().timeIntervalSince(before))
             if module.isBuiltIn {
-                if !TerminalHotkeyController.shared.isEnabled {
-                    failures.append("termhotkey 未成功注册热键")
+                switch module.id {
+                case "termhotkey":
+                    if !TerminalHotkeyController.shared.isEnabled {
+                        failures.append("termhotkey 未成功注册热键")
+                    }
+                    print("   OK builtin hotkey registered, extra process=0, extra memory=0, elapsed=\(elapsed)")
+                case "mousereverse":
+                    let controller = MouseScrollReverseController.shared
+                    if !controller.isActive {
+                        failures.append("mousereverse 未创建事件监听")
+                    }
+                    print("   OK builtin scroll tap active (\(controller.diagnosticDescription)), extra process=0, extra memory=0, elapsed=\(elapsed)")
+                default:
+                    failures.append("未知内嵌模块 \(module.id)")
                 }
-                print("   OK builtin hotkey registered, extra process=0, extra memory=0, elapsed=\(elapsed)")
             } else {
                 let stats = module.bundleURL.map { ProcessLauncher.processStats(forBundleURL: $0) } ?? (0, 0)
                 print("   OK pid=\(module.pid) members=\(stats.count) footprint=\(format(stats.bytes)) elapsed=\(elapsed)")
@@ -71,10 +101,21 @@ enum SelfTest {
             manager.refreshStats()
 
             if module.isBuiltIn {
-                if TerminalHotkeyController.shared.isEnabled {
-                    failures.append("termhotkey 关闭后热键仍注册")
+                switch module.id {
+                case "termhotkey":
+                    if TerminalHotkeyController.shared.isEnabled {
+                        failures.append("termhotkey 关闭后热键仍注册")
+                    }
+                    print("   OK hotkey unregistered state=\(module.stateText) memory=\(module.memoryText)")
+                case "mousereverse":
+                    let controller = MouseScrollReverseController.shared
+                    if !controller.isFullyStopped {
+                        failures.append("mousereverse 关闭后仍有事件监听/线程/定时器")
+                    }
+                    print("   OK scroll tap removed state=\(module.stateText) memory=\(module.memoryText) diag=\(controller.diagnosticDescription)")
+                default:
+                    failures.append("未知内嵌模块 \(module.id)")
                 }
-                print("   OK hotkey unregistered state=\(module.stateText) memory=\(module.memoryText)")
                 continue
             }
 

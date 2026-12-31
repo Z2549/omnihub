@@ -6,6 +6,8 @@ enum ModuleRunState: Equatable {
     case starting
     case stopping
     case running
+    /// 内嵌模块正在等待系统授权（例如鼠标反滚等待辅助功能权限）。
+    case needsPermission
     case failed(String)
 
     var label: String {
@@ -14,6 +16,7 @@ enum ModuleRunState: Equatable {
         case .starting: return "启动中…"
         case .stopping: return "正在关闭…"
         case .running: return "运行中"
+        case .needsPermission: return "需辅助功能授权"
         case .failed(let reason): return reason
         }
     }
@@ -104,6 +107,7 @@ final class Module: ObservableObject, Identifiable {
         case .starting: return "启动中…"
         case .stopping: return "正在关闭…"
         case .running: return "运行中"
+        case .needsPermission: return "需辅助功能授权"
         case .failed(let reason): return reason
         }
     }

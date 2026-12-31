@@ -51,7 +51,7 @@ struct ControlCenterView: View {
                         ModuleCard(module: module, manager: manager)
                     }
                     if showDetails {
-                        Text("架构说明：宿主 OmniFive.app 只包含控制中心与原生终端热键；Atoll / AltSwitch / Ocomenu / MuKong 存放在 ~/Library/Application Support/OmniFive/Modules/，由 LaunchServices 按需启动，保留各自签名与隐私权限。关闭模块时按模块包路径结束其全部进程（含 Electron Helper、媒体适配器等辅助进程），内存与 CPU 占用归零。")
+                        Text("架构说明：宿主 OmniFive.app 只包含控制中心与两个原生内嵌模块（终端热键、鼠标反滚）；Atoll / AltSwitch / Ocomenu / MuKong 存放在 ~/Library/Application Support/OmniFive/Modules/，由 LaunchServices 按需启动，保留各自签名与隐私权限。关闭模块时按模块包路径结束其全部进程（含 Electron Helper、媒体适配器等辅助进程），内嵌模块则注销热键 / 移除事件监听，CPU 与内存占用归零。")
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -214,6 +214,13 @@ private struct ModuleCard: View {
                             .lineLimit(1)
                     }
                     Spacer()
+                    if module.id == "mousereverse", module.state == .needsPermission {
+                        Button("去授权…") {
+                            manager.requestPermission(for: module)
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 11.5))
+                    }
                     Button {
                         manager.restart(module)
                     } label: {
@@ -275,6 +282,7 @@ private struct ModuleCard: View {
             case .stopped: return (module.enabled ? "待启动" : "已关闭", .gray)
             case .starting: return ("启动中…", .orange)
             case .stopping: return ("正在关闭…", .orange)
+            case .needsPermission: return ("需辅助功能授权", .orange)
             case .failed(let reason): return (reason, .red)
             }
         }()

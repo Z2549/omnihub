@@ -36,3 +36,13 @@ OmniFive 自身以 GPL-3.0-or-later 发布。以下为随仓库分发或作为�
 ## TerminalHotKey（终端热键）— 自创
 
 - 原生内嵌在 OmniFive 宿主中（`Sources/OmniFive/TerminalHotkey.swift`），以 GPL-3.0-or-later 发布。
+
+## MouseScrollReverse（鼠标反滚）— Apache-2.0
+
+- 移植来源：<https://github.com/pangzi499/minimal-scroll-reverser-cli>，提交 `127c5d78ea023df35525942b3f4ec8ffc02840b3`
+- 上游派生自 Scroll Reverser：<https://github.com/pilotmoon/Scroll-Reverser>，Copyright 2011 Nicholas Moore
+- 许可：Apache License 2.0，全文见 `ThirdParty/MouseScrollReverse/LICENSE`
+- 上游源码副本：`ThirdParty/MouseScrollReverse/upstream/mouse-scroll-cli.m`
+- 改动说明：`ThirdParty/MouseScrollReverse/README.md`
+- OmniFive 中的实现：`Sources/OmniFive/MouseScrollReverser.swift`（原生内嵌，改写为可开关控制器并增加权限等待、降级判定与自测）。
+- Apache-2.0 与 GPL-3.0 兼容，OmniFive 整体仍以 GPL-3.0-or-later 发布。

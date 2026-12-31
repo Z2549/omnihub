@@ -3,6 +3,7 @@ import AppKit
 let arguments = CommandLine.arguments
 
 if arguments.contains("--selftest") {
+    SelfTest.isRunning = true
     let code = MainActor.assumeIsolated {
         SelfTest.run()
     }

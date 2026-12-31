@@ -39,6 +39,16 @@ final class ModuleManager: ObservableObject {
                 defaultEnabled: true
             ),
             ModuleSeed(
+                id: "mousereverse",
+                title: "鼠标反滚",
+                alias: "Mouse Reverse",
+                bundleName: nil,
+                summary: "触控板保持 macOS 自然滚动；外接鼠标滚轮方向反转，与 Windows 滚轮逻辑一致。",
+                detail: "开源精简实现改写（minimal-scroll-reverser-cli，Apache-2.0，基于 Scroll Reverser）。原生内嵌宿主；关闭后立即移除事件监听并停止线程，不保留定时器。首次启用需在系统设置授予辅助功能权限。",
+                symbolName: "scroll",
+                defaultEnabled: true
+            ),
+            ModuleSeed(
                 id: "ocomenu",
                 title: "右键菜单",
                 alias: "Ocomenu",
@@ -191,16 +201,7 @@ final class ModuleManager: ObservableObject {
         module.lastMessage = nil
 
         if module.isBuiltIn {
-            if TerminalHotkeyController.shared.enable() {
-                module.state = .running
-                module.pid = 0
-                module.memoryBytes = 0
-                module.processCount = 0
-            } else {
-                module.enabled = false
-                persist(module)
-                module.state = .failed("快捷键注册失败（可能被其他应用占用）")
-            }
+            startBuiltIn(module)
             return
         }
 
@@ -248,9 +249,7 @@ final class ModuleManager: ObservableObject {
         module.lastMessage = nil
 
         if module.isBuiltIn {
-            TerminalHotkeyController.shared.disable()
-            module.state = .stopped
-            module.lastMessage = "已注销全局热键"
+            stopBuiltIn(module)
             return
         }
 
@@ -288,6 +287,100 @@ final class ModuleManager: ObservableObject {
         }
     }
 
+    // MARK: - 原生内嵌模块
+
+    private func startBuiltIn(_ module: Module) {
+        switch module.id {
+        case "termhotkey":
+            if TerminalHotkeyController.shared.enable() {
+                markBuiltInRunning(module)
+            } else {
+                module.enabled = false
+                persist(module)
+                module.state = .failed("快捷键注册失败（可能被其他应用占用）")
+            }
+        case "mousereverse":
+            let controller = MouseScrollReverseController.shared
+            controller.onStateChange = { [weak self] in
+                self?.syncMouseReverseModule()
+            }
+            let promptKey = "didPromptMouseReverseAccessibility"
+            let shouldPrompt = !defaults.bool(forKey: promptKey) && !SelfTest.isRunning
+            if shouldPrompt {
+                defaults.set(true, forKey: promptKey)
+            }
+            let state = controller.enable(prompt: shouldPrompt)
+            applyMouseReverseState(state, to: module)
+        default:
+            module.state = .failed("未知的内嵌模块")
+        }
+    }
+
+    private func stopBuiltIn(_ module: Module) {
+        stopBuiltInTapOnly(module)
+        module.state = .stopped
+        switch module.id {
+        case "termhotkey":
+            module.lastMessage = "已注销全局热键"
+        case "mousereverse":
+            module.lastMessage = "已移除鼠标滚动监听"
+        default:
+            break
+        }
+    }
+
+    private func stopBuiltInTapOnly(_ module: Module) {
+        switch module.id {
+        case "termhotkey":
+            TerminalHotkeyController.shared.disable()
+        case "mousereverse":
+            MouseScrollReverseController.shared.disable()
+        default:
+            break
+        }
+    }
+
+    private func markBuiltInRunning(_ module: Module) {
+        module.state = .running
+        module.pid = 0
+        module.memoryBytes = 0
+        module.processCount = 0
+        module.lastMessage = nil
+    }
+
+    private func applyMouseReverseState(
+        _ state: MouseScrollReverseController.State,
+        to module: Module
+    ) {
+        switch state {
+        case .running:
+            markBuiltInRunning(module)
+        case .needsPermission:
+            module.state = .needsPermission
+            module.pid = 0
+            module.memoryBytes = 0
+            module.processCount = 0
+            module.lastMessage = "请到 系统设置 → 隐私与安全性 → 辅助功能 勾选 OmniFive"
+        case .failed(let reason):
+            module.state = .failed(reason)
+        case .disabled:
+            module.state = .stopped
+        }
+    }
+
+    private func syncMouseReverseModule() {
+        guard let module = modules.first(where: { $0.id == "mousereverse" }), module.enabled else { return }
+        applyMouseReverseState(MouseScrollReverseController.shared.currentState, to: module)
+        objectWillChange.send()
+    }
+
+    /// 控制中心「去授权…」按钮入口。
+    func requestPermission(for module: Module) {
+        guard module.id == "mousereverse", module.enabled else { return }
+        MouseScrollReverseController.shared.requestPermission()
+        syncMouseReverseModule()
+    }
+
     /// 延后按模块包路径清理残留进程；仅当模块仍处于关闭状态且 epoch 未变化时执行。
     private func scheduleCleanup(_ module: Module, bundlePath: String, delay: TimeInterval, epoch: Int) {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) { [weak self, weak module] in
@@ -311,7 +404,7 @@ final class ModuleManager: ObservableObject {
         module.stopEpoch += 1
         module.stopRequested = true
         if module.isBuiltIn {
-            TerminalHotkeyController.shared.disable()
+            stopBuiltInTapOnly(module)
         }
         module.exitSource?.cancel()
         module.exitSource = nil
@@ -343,6 +436,8 @@ final class ModuleManager: ObservableObject {
     /// 退出宿主前清理全部子进程（不修改持久化的开关配置，下次启动按原配置恢复）。
     func terminateAllProcesses() {
         TerminalHotkeyController.shared.disable()
+        MouseScrollReverseController.shared.onStateChange = nil
+        MouseScrollReverseController.shared.disable()
         var bundleURLs: [URL] = []
         for module in modules {
             module.stopEpoch += 1

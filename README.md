@@ -1,15 +1,16 @@
 # OmniFive · 五合一工具中枢
 
-把 macOS 上五个各自为战的小工具收进一个轻量菜单栏宿主：**用哪个开哪个，关掉开关就结束对应进程，CPU 与内存占用归零。**
+把 macOS 上五个各自为战的小工具收进一个轻量菜单栏宿主，并内嵌「鼠标反滚」等原生增强：**用哪个开哪个，关掉开关就结束对应进程或移除事件监听，CPU 与内存占用归零。**
 
 ![OmniFive 控制中心](docs/screenshot.png)
 
-## 五个模块
+## 模块一览
 
 | 模块 | 做什么 | 运行方式 | 默认 |
 | --- | --- | --- | --- |
 | **灵动岛 Atoll** | 刘海 / 灵动岛多媒体面板：音乐播放、歌词、电量、HUD 与实时活动。基于 Atoll 3.1.0 的简约音乐版（仅音乐播放时悬停展开、简体中文补全），以 Release 重编。 | 独立进程（主进程 + `mediaremote-adapter` 辅助脚本） | 开启 |
 | **窗口切换 AltSwitch** | ⌥Tab 窗口切换器与触控板手势：三指下滑最小化、上滑调度中心、左右跟手切窗。 | 独立进程 | 开启 |
+| **鼠标反滚 Mouse Reverse** | 触控板保持 macOS 自然滚动；外接鼠标滚轮方向反转，与 Windows 滚轮逻辑一致。改写自开源精简项目 `minimal-scroll-reverser-cli`（Apache-2.0，基于 Scroll Reverser），仅用 `CGEventTap` 反转载入的离散滚轮事件。 | **原生内嵌在宿主**；关闭即移除事件 tap 并停止专用线程，不保留定时器 | 开启（首次需授予辅助功能权限） |
 | **右键菜单 Ocomenu** | 接管访达右键菜单：隐藏不常用项、自定义排序、运行脚本 / 打开方式 / 复制移动。 | 独立进程 | 开启 |
 | **幕控 MuKong** | 用安卓手机在局域网遥控电脑视频：快进快退、选集、音量、拖动进度条。Electron 桌面端，体积与内存较大，因此默认关闭、按需启动。 | 独立进程（Electron 多进程） | 关闭 |
 | **终端热键 TerminalHotKey** | 全局热键 ⌘⇧E 打开 Terminal。 | **原生内嵌在宿主**，不额外占进程；关闭时注销热键回调 | 开启 |
@@ -19,7 +20,7 @@
 ## 架构
 
 ```
-OmniFive.app（~2 MB，仅宿主）
+OmniFive.app（~2.3 MB，宿主 + 两个原生内嵌模块）
 ├── 菜单栏图标 + 状态轮询（1.5 s 一次，仅在模块运行中读取）
 ├── 控制中心窗口（SwiftUI，关闭即释放窗口与视图树）
 └── TerminalHotkey（Carbon 全局热键，随开关注册 / 注销）
@@ -37,9 +38,10 @@ OmniFive.app（~2 MB，仅宿主）
 - **彻底关闭**：每个模块记录启动返回的 PID，并监听其退出。停止时按模块包路径（`proc_pidpath` 前缀 + 进程参数匹配）终止主进程、Electron Helper 以及 `/usr/bin/perl .../mediaremote-adapter.pl` 这类解释器辅助进程，同时按 Bundle ID 一并结束本机其他副本（旧的 `/Applications`、构建目录等）里的同款应用，再兜底清理，确保没有残留进程和内存。
 - **启停竞态保护**：每次 start / stop / restart / 全部关闭都会递增 `stopEpoch`，上一轮延后清理任务在发现 epoch 已变化时自动放弃，避免「刚关又立刻开」被误杀；停止过程中重新打开会在清理完成后自动重启。
 - **内嵌热键零成本**：TerminalHotKey 不再作为独立 app 常驻，关闭模块即 `UnregisterEventHotKey`，不留监听或定时器。
+- **鼠标反滚独立且零残留**：`MouseScrollReverser` 只反转「非连续」的鼠标滚轮事件，连续触控板滚动与惯性滚动原样放行；缺少手势事件时自动退化为「连续 = 触控板」。事件 tap 运行在专属 `CFRunLoop` 线程，关闭开关时停止 RunLoop、失效 tap 并释放线程；未授权时只低频检查权限，授权后自动启用。
 - **孤儿进程自愈**：宿主被强制结束（如 `kill -9`）时模块可能来不及收到退出通知；下次启动 OmniFive 时会先按模块路径与 Bundle ID 清理遗留进程（包括此前从旧路径启动的副本），再按配置拉起，不会出现重复实例。
-- **不泄漏权限提示**：宿主 `Info.plist` 合并了五个模块的全部 `*UsageDescription`（蓝牙、Apple Music、音频采集、摄像头、麦克风、屏幕录制、下载目录等）。
-- **迁移旧版**：安装脚本会退出旧的五个独立应用并移除它们的登录项；旧 `.app` 本体保留，确认无误后可自行删除。OmniFive 首次启动通过 `SMAppService` 注册自身为登录项（可在控制中心底部开关）。
+- **不泄漏权限提示**：宿主 `Info.plist` 合并了各模块的全部 `*UsageDescription`（蓝牙、Apple Music、音频采集、摄像头、麦克风、屏幕录制、下载目录等）。鼠标反滚需要宿主自身获得「辅助功能」授权，授权后会随签名证书保持。
+- **迁移旧版**：安装脚本会退出旧的五个独立应用、移除它们的登录项，并清理 `/Applications`、`~/Applications` 中的旧 `.app` 本体；OmniFive 首次启动通过 `SMAppService` 注册自身为登录项（可在控制中心底部开关）。
 
 ## 资源占用实测
 
@@ -55,9 +57,10 @@ OmniFive.app（~2 MB，仅宿主）
 | 右键菜单 Ocomenu | 1 | 47 MB |
 | 幕控 MuKong（默认关闭） | 4 | 约 268 MB（Electron，仅开启时占用） |
 | 终端热键 TerminalHotKey | 内嵌 | 0 MB |
+| 鼠标反滚 Mouse Reverse | 内嵌 | 0 MB（事件 tap 仅随开关存在） |
 | **任意模块关闭后** | **0** | **0 MB，0% CPU** |
 
-默认 4 项开启时，控制中心顶部显示「宿主 35 MB + 模块 136 MB = 合计 171 MB」。
+默认开启项（Atoll / AltSwitch / Ocomenu / 终端热键 / 鼠标反滚）下，控制中心顶部显示「宿主 35 MB + 模块 136 MB = 合计 171 MB」，两个内嵌模块不增加进程与常驻内存。
 
 相对迁移前的可量化优化：
 
@@ -78,6 +81,7 @@ Sources/OmniFive/
   ProcessLauncher.swift   LaunchServices 启动、按包路径查找与终止进程
   SystemMetrics.swift     footprint 读取与格式化
   TerminalHotkey.swift    Carbon 全局热键（内嵌）
+  MouseScrollReverser.swift 鼠标滚轮反转事件监听（内嵌，改写自 Apache-2.0 开源实现）
   LoginItem.swift         SMAppService 登录项
   LegacyMigration.swift   退出旧版独立应用
   ControlCenterView.swift 控制中心界面
@@ -87,6 +91,7 @@ scripts/assemble.sh       编译宿主并组装 build/OmniFive.app + build/Modul
 scripts/install.sh        安装宿主与模块、移除旧登录项、启动
 docs/screenshot.png       控制中心截图
 ThirdParty/Atoll/         Atoll 修改说明、补丁、许可证、对应源码归档（GPLv3 合规）
+ThirdParty/MouseScrollReverse/  鼠标反滚上游许可证、源码副本与来源说明（Apache-2.0）
 ```
 
 ## 构建与安装
@@ -113,11 +118,11 @@ cd OmniFive
 `assemble.sh` 会编译宿主，生成 `build/OmniFive.app`（约 2 MB）与 `build/Modules/`（约 352 MB）。`install.sh` 会：
 
 1. 退出正在运行的 OmniFive 与旧版独立应用（Atoll / AltSwitch / Ocomenu / TerminalHotKey / MuKong）；
-2. 删除旧版应用的登录项（不删除旧 `.app` 本体）；
+2. 删除旧版应用的登录项，并清理 `/Applications`、`~/Applications` 里的旧 `.app` 本体；
 3. 安装宿主到 `/Applications/OmniFive.app`，模块到 `~/Library/Application Support/OmniFive/Modules/`；
 4. 启动 OmniFive，首次启动自动注册登录项。
 
-> 本次构建为 ad-hoc 签名，未做 Apple 公证。首次从浏览器下载后如被拦截，到「系统设置 → 隐私与安全性」点「仍要打开」即可。
+> 宿主签名优先使用本机钥匙串中的有效代码签名证书（也可用 `OMNIFIVE_SIGN_IDENTITY="证书名称"` 指定），找不到时退回 ad-hoc 签名。保持稳定签名可让「辅助功能」等 TCC 授权在重新编译后继续有效；未做 Apple 公证。
 
 ### 自测
 
@@ -126,7 +131,7 @@ OMNIFIVE_MODULES_DIR="$PWD/build/Modules" \
   ./build/OmniFive.app/Contents/MacOS/OmniFive --selftest
 ```
 
-自测会逐个启动 / 关闭每个模块并核验：返回 PID 的进程已全部退出、按模块路径扫描残留为 0、`phys_footprint` 归零、终端热键已注销；最后输出 `SELFTEST PASSED`。自测使用独立的 `com.zjy.omnifive.selftest` 偏好域，不影响正式配置。
+自测会先校验鼠标反滚的纯逻辑（离散鼠标反转、触控板/惯性放行、平滑鼠标识别、字段取反），再逐个启动 / 关闭每个模块并核验：返回 PID 的进程已全部退出、按模块路径扫描残留为 0、`phys_footprint` 归零、终端热键已注销、鼠标反滚事件 tap 已移除且无遗留线程/定时器；最后输出 `SELFTEST PASSED`。自测使用独立的 `com.zjy.omnifive.selftest` 偏好域，不影响正式配置。
 
 ## 使用
 
@@ -134,6 +139,7 @@ OMNIFIVE_MODULES_DIR="$PWD/build/Modules" \
 - 控制中心每个模块一张卡片：右侧开关控制启停，旁边可单独「重启」；底部有「全部关闭」「全部开启」「开机自启动」与「架构说明」。
 - 关闭模块后，控制中心显示「已关闭」、0 MB、无 PID；此时该模块没有任何进程、没有 CPU 占用。
 - 各模块首次被 OmniFive 拉起时，macOS 会按各模块自身身份弹出权限请求（辅助功能、蓝牙、媒体与音频等），按提示授权即可。权限跟着模块自己的 bundle id 走，卸载旧版后不需要重新配置已经授予的权限。
+- 「鼠标反滚」首次启用时，按提示到「系统设置 → 隐私与安全性 → 辅助功能」勾选 **OmniFive**；控制中心卡片会显示「需辅助功能授权」并提供「去授权…」按钮，授权后自动变为「运行中」。不想用时直接关掉开关，事件监听、线程与轮询定时器都会移除。
 
 ## 卸载
 
@@ -158,3 +164,4 @@ OmniFive 以 **GPL-3.0-or-later** 发布，详见 [LICENSE](LICENSE) 与 [THIRD_
 - [Ocomenu](https://github.com/Z2549/ocomenu)（MIT，上游 [piro0919/ocomenu](https://github.com/piro0919/ocomenu)）：MIT 许可。
 - [MuKong](https://github.com/Z2549/mukong)（MIT）：自创项目。
 - TerminalHotKey：自创项目，已内嵌进宿主。
+- [minimal-scroll-reverser-cli](https://github.com/pangzi499/minimal-scroll-reverser-cli)（Apache-2.0，派生自 [Scroll Reverser](https://github.com/pilotmoon/Scroll-Reverser)，Copyright 2011 Nicholas Moore）：鼠标反滚内嵌模块的移植来源，许可证、上游源码副本与改动说明见 [`ThirdParty/MouseScrollReverse/`](ThirdParty/MouseScrollReverse/)。
